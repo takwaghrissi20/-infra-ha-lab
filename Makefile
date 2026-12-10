@@ -19,6 +19,8 @@ infra: ## Terraform: kind cluster, MySQL nodes, monitoring stack, API release
 	$(TF) init -input=false
 	$(TF) apply -auto-approve -input=false
 
+restart: infra smoke ## After a Docker Desktop restart: refresh the MySQL IPs in the release, then test
+
 configure: ## Ansible: MySQL replication, users, end-to-end replication check
 	cd ansible && $(PLAYBOOK) playbooks/site.yml
 
@@ -60,4 +62,4 @@ down: ## Destroy everything
 	$(TF) destroy -auto-approve -input=false
 	rm -f $(KUBECONFIG_INTERNAL) terraform/writer.auto.tfvars
 
-.PHONY: help up infra configure smoke status failover failover-finish lint down
+.PHONY: help up restart infra configure smoke status failover failover-finish lint down

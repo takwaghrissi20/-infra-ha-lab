@@ -44,7 +44,11 @@ runs a smoke test (write on the primary → read from the replica → read from 
 | Prometheus | http://localhost:9090 (Status → Targets, Alerts) |
 | kubectl from the host | `kubectl --kubeconfig .kube/config get pods -A` |
 
-Other targets: `status`, `configure`, `smoke`, `failover`, `failover-finish`, `lint`, `down`
+After a Docker Desktop restart, run `restart`: Docker may give the MySQL
+containers new IPs, and `restart` re-applies Terraform so the EndpointSlices
+follow them, then runs the smoke test.
+
+Other targets: `status`, `restart`, `configure`, `smoke`, `failover`, `failover-finish`, `lint`, `down`
 (`./scripts/lab.sh help`).
 
 ## What each layer does
@@ -142,6 +146,7 @@ Run end to end on Docker Desktop (Windows, 8 GB for Docker):
 | `Plugin 'mysql_native_password' is not loaded` | MySQL 8.4 no longer loads it, and the Ansible module defaulted to it | create users with `caching_sha2_password`; replication over TLS |
 | Ansible reported changes on every run | passwords cannot be compared, replication restarted each time | `update_password: on_create`; start replication only when it is not running |
 | Replication metrics silently missing | `mysqld_exporter` runs `SHOW SLAVE STATUS`, removed in MySQL 8.4: the collector "succeeds" with no data | heartbeat table + `collect.heartbeat` |
+| API pods not ready after restarting Docker Desktop | Docker reassigns the MySQL container IPs; the EndpointSlices still hold the old ones | `restart` target: `terraform apply` reads the new IPs and updates the release |
 | Chart edits not deployed by `terraform apply` | the Helm provider does not diff the files of a local chart | pass a hash of the chart files as a value |
 
 ## What I would add for production
