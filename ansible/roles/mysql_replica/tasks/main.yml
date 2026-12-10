@@ -1,0 +1,52 @@
+---
+- name: Read the current replication status
+  community.mysql.mysql_replication:
+    mode: getreplica
+  register: mysql_replica_status
+
+- name: Point the replica at the primary (GTID auto-positioning, TLS)
+  when: >-
+    not mysql_replica_status.Is_Replica | default(false)
+    or mysql_replica_status.Source_Host | default('') != mysql_primary_host
+  block:
+    - name: Stop replication before changing the source
+      community.mysql.mysql_replication:
+        mode: stopreplica
+
+    - name: Configure the replication source
+      community.mysql.mysql_replication:
+        mode: changereplication
+        primary_host: "{{ mysql_primary_host }}"
+        primary_user: "{{ mysql_replication_user }}"
+        primary_password: "{{ mysql_replication_password }}"
+        primary_auto_position: true
+        primary_ssl: true
+
+- name: Read the replication status again
+  community.mysql.mysql_replication:
+    mode: getreplica
+  register: mysql_replica_current
+
+- name: Start replication if it is not running
+  community.mysql.mysql_replication:
+    mode: startreplica
+  when: >-
+    mysql_replica_current.Replica_IO_Running | default('No') != 'Yes'
+    or mysql_replica_current.Replica_SQL_Running | default('No') != 'Yes'
+
+- name: Protect the replica against accidental writes
+  community.mysql.mysql_variables:
+    variable: "{{ item }}"
+    value: "ON"
+    mode: global
+  loop: [read_only, super_read_only]
+
+- name: Wait until both replication threads run
+  community.mysql.mysql_replication:
+    mode: getreplica
+  register: mysql_replica_running
+  until: >-
+    mysql_replica_running.Replica_IO_Running | default('') == 'Yes'
+    and mysql_replica_running.Replica_SQL_Running | default('') == 'Yes'
+  retries: 15
+  delay: 2

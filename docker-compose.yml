@@ -1,0 +1,18 @@
+# Runs the toolbox next to the kind cluster, on the same Docker network,
+# so Terraform, Helm and Ansible reach the nodes and MySQL by container name.
+services:
+  toolbox:
+    build: ./toolbox
+    image: hybrid-infra-lab/toolbox
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+      - tfdata:/root/.tfdata
+    networks: [kind]
+volumes:
+  tfdata:
+networks:
+  kind:
+    name: kind
+    external: true

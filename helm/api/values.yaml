@@ -1,0 +1,49 @@
+replicaCount: 2
+
+image:
+  repository: hybrid-infra-lab/api
+  tag: latest
+  # Images are loaded into the kind nodes, never pulled.
+  pullPolicy: IfNotPresent
+
+service:
+  type: NodePort
+  port: 80
+  nodePort: 30080
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    memory: 256Mi
+
+# MySQL lives outside Kubernetes. The chart exposes it inside the cluster as two
+# selector-less Services (mysql-writer, mysql-reader) backed by EndpointSlices,
+# so a failover only means changing an IP here, not touching the application.
+mysql:
+  writerIP: 10.0.0.1
+  readerIP: 10.0.0.2
+  port: 3306
+  database: app
+  user: app
+  password: ""
+
+redis:
+  enabled: true
+  image: redis:7.4-alpine
+
+podDisruptionBudget:
+  minAvailable: 1
+
+# Needs metrics-server; off by default in kind.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+monitoring:
+  serviceMonitor: true
+  prometheusRules: true
+  grafanaDashboard: true

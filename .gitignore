@@ -1,0 +1,16 @@
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/writer.auto.tfvars
+.terraform.tfstate.lock.info
+
+# Generated credentials and kubeconfigs
+ansible/inventory/generated.yml
+.kube/
+
+# Python
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/

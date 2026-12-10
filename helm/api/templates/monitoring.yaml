@@ -1,0 +1,73 @@
+{{- if .Values.monitoring.serviceMonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "api.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "api.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+{{- end }}
+{{- if .Values.monitoring.prometheusRules }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "api.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: api
+      rules:
+        - alert: ApiHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}",status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="{{ .Release.Namespace }}"}[5m])), 1e-9) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: More than 5% of API requests fail
+        - alert: ApiNoReadyPod
+          expr: kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}",deployment="{{ .Release.Name }}"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: No API pod is ready
+    - name: mysql
+      rules:
+        - alert: MySQLDown
+          expr: mysql_up == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "MySQL {{ "{{ $labels.instance }}" }} is down"
+        # Replication delay from the heartbeat table: age of the freshest
+        # stamp seen by each node (the current primary's row), so the rule
+        # keeps working after a failover.
+        - record: mysql:replication_delay_seconds
+          expr: min by (instance) (mysql_heartbeat_now_timestamp_seconds - mysql_heartbeat_stored_timestamp_seconds)
+        - alert: MySQLReplicationLag
+          expr: mysql:replication_delay_seconds > 30
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{ $labels.instance }}" }} is {{ "{{ $value | humanizeDuration }}" }} behind the primary"
+        - alert: MySQLReplicationBroken
+          expr: mysql:replication_delay_seconds > 300 or absent(mysql_heartbeat_stored_timestamp_seconds)
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: Replication is stopped or the heartbeat is missing
+{{- end }}

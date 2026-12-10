@@ -1,0 +1,7 @@
+---
+# The MySQL modules run on the control node (the toolbox container) and connect
+# over the network: each inventory hostname resolves on the "kind" network.
+mysql_app_database: app
+mysql_app_user: app
+mysql_replication_user: replicator
+mysql_exporter_user: exporter

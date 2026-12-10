@@ -1,0 +1,15 @@
+# kind cluster: one control plane and two workers. NodePorts are published on
+# the host so the API, Grafana and Prometheus are reachable from a browser.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080 # API
+        hostPort: 8088
+      - containerPort: 30300 # Grafana
+        hostPort: 3000
+      - containerPort: 30090 # Prometheus
+        hostPort: 9090
+  - role: worker
+  - role: worker

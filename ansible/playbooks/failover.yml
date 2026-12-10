@@ -1,0 +1,77 @@
+---
+# Planned failover: promote the replica to primary.
+#
+#   1. this playbook freezes the old primary, waits for the replica to catch
+#      up, then promotes it (stops replication, accepts writes);
+#   2. `terraform apply -var writer_node=<new primary>` repoints the
+#      application (EndpointSlices) and regenerates the inventory;
+#   3. `site.yml` turns the old primary into a replica of the new one.
+
+- name: Freeze writes on the current primary
+  hosts: mysql_primary
+  connection: local
+  gather_facts: false
+  module_defaults: &mysql_login
+    community.mysql.mysql_info: &login
+      login_host: "{{ inventory_hostname }}"
+      login_user: root
+      login_password: "{{ mysql_root_password }}"
+    community.mysql.mysql_db: *login
+    community.mysql.mysql_user: *login
+    community.mysql.mysql_query: *login
+    community.mysql.mysql_variables: *login
+    community.mysql.mysql_replication: *login
+  tasks:
+    - name: Set the old primary read-only
+      community.mysql.mysql_variables:
+        variable: "{{ item }}"
+        value: "ON"
+        mode: global
+      loop: [read_only, super_read_only]
+
+    - name: Record the last executed GTID set
+      community.mysql.mysql_query:
+        query: SELECT @@GLOBAL.gtid_executed AS gtids
+      register: primary_gtids
+      changed_when: false
+
+- name: Promote the replica
+  hosts: mysql_replicas
+  connection: local
+  gather_facts: false
+  module_defaults: *mysql_login
+  vars:
+    old_primary: "{{ groups['mysql_primary'] | first }}"
+    primary_gtids: "{{ hostvars[old_primary].primary_gtids.query_result[0][0].gtids }}"
+  tasks:
+    - name: Wait until the replica has applied every transaction of the old primary
+      community.mysql.mysql_query:
+        query: SELECT GTID_SUBSET(%s, @@GLOBAL.gtid_executed) AS caught_up
+        positional_args: ["{{ primary_gtids }}"]
+      register: catch_up
+      until: catch_up.query_result[0][0].caught_up | int == 1
+      retries: 30
+      delay: 1
+      changed_when: false
+
+    - name: Stop replication
+      community.mysql.mysql_replication:
+        mode: stopreplica
+
+    - name: Forget the old source
+      community.mysql.mysql_replication:
+        mode: resetreplicaall
+
+    - name: Accept writes
+      community.mysql.mysql_variables:
+        variable: "{{ item }}"
+        value: "OFF"
+        mode: global
+      loop: [super_read_only, read_only]
+
+    - name: Next steps
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is now the primary. Run
+          `make failover-finish WRITER={{ inventory_hostname }}` to repoint the
+          application and turn {{ old_primary }} into its replica.

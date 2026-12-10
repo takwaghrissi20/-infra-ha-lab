@@ -1,0 +1,35 @@
+---
+# Configures MySQL primary -> replica replication on the nodes Terraform created.
+# Idempotent: running it again changes nothing on a healthy setup.
+
+- name: Configure the MySQL primary
+  hosts: mysql_primary
+  connection: local
+  gather_facts: false
+  module_defaults: &mysql_login
+    community.mysql.mysql_info: &login
+      login_host: "{{ inventory_hostname }}"
+      login_user: root
+      login_password: "{{ mysql_root_password }}"
+    community.mysql.mysql_db: *login
+    community.mysql.mysql_user: *login
+    community.mysql.mysql_query: *login
+    community.mysql.mysql_variables: *login
+    community.mysql.mysql_replication: *login
+  roles:
+    - mysql_wait
+    - mysql_primary
+
+- name: Configure the MySQL replica
+  hosts: mysql_replicas
+  connection: local
+  gather_facts: false
+  module_defaults: *mysql_login
+  vars:
+    mysql_primary_host: "{{ groups['mysql_primary'] | first }}"
+  roles:
+    - mysql_wait
+    - mysql_replica
+
+- name: Check that a write on the primary reaches the replica
+  ansible.builtin.import_playbook: check.yml

@@ -1,0 +1,98 @@
+---
+# Everything created here is written to the binlog and reaches the replica
+# through replication: users and schema are never created on the replica itself.
+
+- name: Accept writes on the primary
+  community.mysql.mysql_variables:
+    variable: "{{ item }}"
+    value: "OFF"
+    mode: global
+  loop: [super_read_only, read_only]
+
+- name: Create the replication user
+  community.mysql.mysql_user:
+    name: "{{ mysql_replication_user }}"
+    host: "%"
+    # MySQL 8.4 no longer loads mysql_native_password: use its default plugin.
+    plugin: caching_sha2_password
+    plugin_auth_string: "{{ mysql_replication_password }}"
+    column_case_sensitive: true
+    # Credentials are set at creation; rotating them is a deliberate change.
+    update_password: on_create
+    priv: "*.*:REPLICATION SLAVE"
+    state: present
+
+- name: Create the application database
+  community.mysql.mysql_db:
+    name: "{{ mysql_app_database }}"
+    state: present
+
+- name: Create the application user (least privilege, app schema only)
+  community.mysql.mysql_user:
+    name: "{{ mysql_app_user }}"
+    host: "%"
+    # MySQL 8.4 no longer loads mysql_native_password: use its default plugin.
+    plugin: caching_sha2_password
+    plugin_auth_string: "{{ mysql_app_password }}"
+    column_case_sensitive: true
+    # Credentials are set at creation; rotating them is a deliberate change.
+    update_password: on_create
+    priv: "{{ mysql_app_database }}.*:SELECT,INSERT,UPDATE,DELETE,CREATE,INDEX"
+    state: present
+
+- name: Create the monitoring user for mysqld_exporter
+  community.mysql.mysql_user:
+    name: "{{ mysql_exporter_user }}"
+    host: "%"
+    # MySQL 8.4 no longer loads mysql_native_password: use its default plugin.
+    plugin: caching_sha2_password
+    plugin_auth_string: "{{ mysql_exporter_password }}"
+    column_case_sensitive: true
+    # Credentials are set at creation; rotating them is a deliberate change.
+    update_password: on_create
+    priv: "*.*:PROCESS,REPLICATION CLIENT,SELECT"
+    resource_limits:
+      MAX_USER_CONNECTIONS: 3
+    state: present
+
+# Replication heartbeat (same idea as pt-heartbeat): the primary stamps the time
+# every second; on a replica, "now - stamp" is the real replication delay.
+# mysqld_exporter reads it with --collect.heartbeat. More reliable than
+# Seconds_Behind_Source, and it keeps working after a failover.
+- name: Create the heartbeat database
+  community.mysql.mysql_db:
+    name: heartbeat
+    state: present
+
+- name: Create the heartbeat table
+  community.mysql.mysql_query:
+    query: >-
+      CREATE TABLE IF NOT EXISTS heartbeat.heartbeat
+      (server_id INT UNSIGNED PRIMARY KEY, ts DATETIME(6) NOT NULL)
+  changed_when: false
+
+- name: Create the heartbeat event (writes only while the node is writable)
+  community.mysql.mysql_query:
+    query: >-
+      CREATE EVENT IF NOT EXISTS heartbeat.beat ON SCHEDULE EVERY 1 SECOND DO
+      BEGIN
+        IF @@GLOBAL.read_only = 0 THEN
+          REPLACE INTO heartbeat.heartbeat VALUES (@@GLOBAL.server_id, NOW(6));
+        END IF;
+      END
+  changed_when: false
+
+- name: Read the heartbeat event status
+  community.mysql.mysql_query:
+    query: >-
+      SELECT STATUS AS status FROM information_schema.EVENTS
+      WHERE EVENT_SCHEMA = 'heartbeat' AND EVENT_NAME = 'beat'
+  register: mysql_heartbeat_event
+  changed_when: false
+
+# Events arrive disabled on replicas; a promoted replica must enable it.
+- name: Enable the heartbeat event
+  community.mysql.mysql_query:
+    query: ALTER EVENT heartbeat.beat ENABLE
+  when: mysql_heartbeat_event.query_result[0][0].status != 'ENABLED'
+  changed_when: true

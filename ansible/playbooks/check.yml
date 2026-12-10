@@ -1,0 +1,56 @@
+---
+# End-to-end replication check: write a marker on the primary, read it back
+# from every replica.
+
+- name: Write a replication marker on the primary
+  hosts: mysql_primary
+  connection: local
+  gather_facts: false
+  module_defaults: &mysql_login
+    community.mysql.mysql_info: &login
+      login_host: "{{ inventory_hostname }}"
+      login_user: root
+      login_password: "{{ mysql_root_password }}"
+    community.mysql.mysql_db: *login
+    community.mysql.mysql_user: *login
+    community.mysql.mysql_query: *login
+    community.mysql.mysql_variables: *login
+    community.mysql.mysql_replication: *login
+  tasks:
+    - name: Generate a unique marker
+      ansible.builtin.set_fact:
+        replication_marker: "{{ lookup('ansible.builtin.pipe', 'date +%s%N') }}"
+      delegate_to: localhost
+      delegate_facts: false
+
+    - name: Create the check table
+      community.mysql.mysql_query:
+        query: CREATE TABLE IF NOT EXISTS app.replication_check (id INT PRIMARY KEY, marker VARCHAR(32))
+      changed_when: false
+
+    - name: Write the marker
+      community.mysql.mysql_query:
+        query: REPLACE INTO app.replication_check VALUES (1, %s)
+        positional_args: ["{{ replication_marker }}"]
+      changed_when: false
+
+- name: Read the marker back on the replicas
+  hosts: mysql_replicas
+  connection: local
+  gather_facts: false
+  module_defaults: *mysql_login
+  vars:
+    expected_marker: "{{ hostvars[groups['mysql_primary'] | first].replication_marker }}"
+  tasks:
+    - name: Wait for the marker to replicate
+      community.mysql.mysql_query:
+        query: SELECT marker FROM app.replication_check WHERE id = 1
+      register: replica_marker
+      until: (replica_marker.query_result[0][0].marker | default('')) == expected_marker
+      retries: 10
+      delay: 1
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "Replication OK: {{ groups['mysql_primary'] | first }} -> {{ inventory_hostname }}"

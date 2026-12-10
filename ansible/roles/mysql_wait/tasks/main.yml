@@ -1,0 +1,8 @@
+---
+- name: Wait until MySQL accepts connections
+  community.mysql.mysql_info:
+    filter: [version]
+  register: mysql_wait_info
+  until: mysql_wait_info is succeeded
+  retries: 30
+  delay: 4
