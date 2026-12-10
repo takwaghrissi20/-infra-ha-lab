@@ -72,7 +72,7 @@ jobs:
       - run: docker build -t hybrid-infra-lab/api:ci app
       # Report-only for now: switch exit-code to "1" to block on findings.
       - name: Scan for HIGH/CRITICAL vulnerabilities
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.33.1
         with:
           image-ref: hybrid-infra-lab/api:ci
           severity: HIGH,CRITICAL
